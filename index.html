@@ -86,9 +86,50 @@
     .secondary:hover { background: #dfe6dc; }
     .hint { margin: 30px 0 0; color: #929c94; font-size: 13px; }
     .hint kbd { padding: 2px 6px; border: 1px solid #dce2d9; border-radius: 5px; font: inherit; }
+    .todo {
+      margin: 54px auto 0;
+      padding: 25px;
+      border: 1px solid var(--line);
+      border-radius: 20px;
+      background: #fbfcf9;
+      text-align: left;
+      box-shadow: 0 12px 36px #24332c08;
+    }
+    .todo-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 18px; }
+    .todo-heading h2 { margin: 0; font-size: 17px; font-weight: 650; }
+    .todo-count { color: var(--muted); font-size: 13px; }
+    .todo-form { display: flex; gap: 9px; }
+    .todo-form input {
+      min-width: 0;
+      flex: 1;
+      height: 46px;
+      padding: 0 14px;
+      border: 1px solid #dfe5dc;
+      border-radius: 12px;
+      outline: none;
+      color: var(--ink);
+      background: white;
+      font: inherit;
+      font-size: 14px;
+    }
+    .todo-form input::placeholder { color: #a1aaa2; }
+    .todo-form input:focus { border-color: #8fab96; box-shadow: 0 0 0 3px #47745b14; }
+    .add-button { min-width: 76px; height: 46px; padding: 0 15px; border-radius: 12px; color: white; background: var(--green); font-size: 14px; }
+    .add-button:hover { background: var(--green-dark); }
+    .todo-list { display: grid; gap: 4px; margin: 14px 0 0; padding: 0; list-style: none; }
+    .todo-item { display: flex; align-items: center; gap: 11px; min-height: 42px; padding: 5px 3px; border-bottom: 1px solid #edf0ea; }
+    .todo-item:last-child { border-bottom: 0; }
+    .todo-item input { width: 18px; height: 18px; flex: none; margin: 0; accent-color: var(--green); cursor: pointer; }
+    .todo-text { min-width: 0; flex: 1; overflow-wrap: anywhere; color: #435148; font-size: 14px; }
+    .todo-item.done .todo-text { color: #a0aaa2; text-decoration: line-through; }
+    .delete-button { min-width: 32px; width: 32px; height: 32px; padding: 0; border-radius: 9px; color: #929c94; background: transparent; font-size: 19px; font-weight: 400; }
+    .delete-button:hover { color: #9b554d; background: #f8eeeb; }
+    .empty-state { padding: 14px 0 4px; color: #929c94; font-size: 13px; text-align: center; }
     @media (max-width: 420px) {
       .brand { margin-bottom: 42px; }
       button { min-width: 0; flex: 1; max-width: 170px; }
+      .todo { margin-top: 42px; padding: 20px; }
+      .add-button { flex: none; }
     }
     @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition-duration: .01ms !important; } }
   </style>
@@ -115,6 +156,18 @@
       <button class="secondary" id="reset" type="button">重新計時</button>
     </div>
     <p class="hint">按 <kbd>空白鍵</kbd> 開始或暫停</p>
+
+    <section class="todo" aria-labelledby="todo-title">
+      <div class="todo-heading">
+        <h2 id="todo-title">今日待辦</h2>
+        <span class="todo-count" id="todo-count" aria-live="polite">0 項待完成</span>
+      </div>
+      <form class="todo-form" id="todo-form">
+        <input id="todo-input" type="text" maxlength="120" placeholder="今天想完成什麼？" autocomplete="off" aria-label="新增今日待辦">
+        <button class="add-button" type="submit">新增</button>
+      </form>
+      <ul class="todo-list" id="todo-list" aria-label="今日待辦清單"></ul>
+    </section>
   </main>
   <script>
     (() => {
@@ -125,10 +178,68 @@
       const toggle = document.getElementById('toggle');
       const reset = document.getElementById('reset');
       const progress = document.getElementById('progress');
+      const todoForm = document.getElementById('todo-form');
+      const todoInput = document.getElementById('todo-input');
+      const todoList = document.getElementById('todo-list');
+      const todoCount = document.getElementById('todo-count');
       let remaining = duration;
       let endsAt = 0;
       let interval = null;
       let running = false;
+      const today = new Date();
+      const localDate = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+      const storageKey = `focus-todos-${localDate}`;
+      let todos = [];
+
+      try {
+        const saved = JSON.parse(localStorage.getItem(storageKey) || '[]');
+        if (Array.isArray(saved)) todos = saved.filter(item => item && typeof item.text === 'string' && typeof item.done === 'boolean');
+      } catch { todos = []; }
+
+      function saveTodos() {
+        try { localStorage.setItem(storageKey, JSON.stringify(todos)); } catch { /* Storage may be unavailable in private browsing. */ }
+      }
+
+      function renderTodos() {
+        todoList.replaceChildren();
+        const pending = todos.filter(todo => !todo.done).length;
+        todoCount.textContent = `${pending} 項待完成`;
+        if (todos.length === 0) {
+          const empty = document.createElement('li');
+          empty.className = 'empty-state';
+          empty.textContent = '新增一件小事，開始今天的進度。';
+          todoList.append(empty);
+          return;
+        }
+        todos.forEach((todo, index) => {
+          const item = document.createElement('li');
+          item.className = `todo-item${todo.done ? ' done' : ''}`;
+          const checkbox = document.createElement('input');
+          checkbox.type = 'checkbox';
+          checkbox.checked = todo.done;
+          checkbox.setAttribute('aria-label', `${todo.done ? '標記未完成' : '完成'}：${todo.text}`);
+          checkbox.addEventListener('change', () => {
+            todos[index].done = checkbox.checked;
+            saveTodos();
+            renderTodos();
+          });
+          const text = document.createElement('span');
+          text.className = 'todo-text';
+          text.textContent = todo.text;
+          const remove = document.createElement('button');
+          remove.type = 'button';
+          remove.className = 'delete-button';
+          remove.textContent = '×';
+          remove.setAttribute('aria-label', `刪除：${todo.text}`);
+          remove.addEventListener('click', () => {
+            todos.splice(index, 1);
+            saveTodos();
+            renderTodos();
+          });
+          item.append(checkbox, text, remove);
+          todoList.append(item);
+        });
+      }
 
       function render() {
         const minutes = Math.floor(remaining / 60);
@@ -183,12 +294,23 @@
         statusEl.textContent = '準備開始';
         render();
       });
+      todoForm.addEventListener('submit', (event) => {
+        event.preventDefault();
+        const text = todoInput.value.trim();
+        if (!text) { todoInput.focus(); return; }
+        todos.push({ text, done: false });
+        todoInput.value = '';
+        saveTodos();
+        renderTodos();
+        todoInput.focus();
+      });
       document.addEventListener('keydown', (event) => {
         if (event.code !== 'Space' || event.repeat || event.target.matches('button, input, textarea, select')) return;
         event.preventDefault();
         running ? pause() : start();
       });
       render();
+      renderTodos();
     })();
   </script>
 </body>
